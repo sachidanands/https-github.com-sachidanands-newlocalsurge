@@ -1,6 +1,6 @@
 import dns from "dns";
 import net from "net";
-import type { ScrapedKnowledge, CrawlResult, DetectedForm, DetectedFormField } from "../../src/types/frontdesk";
+import type { ScrapedKnowledge, CrawlResult, DetectedForm, DetectedFormField } from "../../src/types/frontdesk.js";
 
 function isPrivateOrReservedIp(rawIp: string): boolean {
   const ip = String(rawIp || "")
@@ -319,7 +319,7 @@ export function extractKeySublinks(html: string, baseUrl: string): string[] {
  */
 export function extractHeuristicKnowledge(text: string, businessNameHint?: string, industryHint?: string): ScrapedKnowledge {
   const lines = text.split("\n").map(l => l.trim()).filter(Boolean);
-  
+
   // Extract phone numbers
   const phoneMatches = text.match(/(\+?1[-.\s]?)?(\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4})/g) || [];
   const phones = Array.from(new Set(phoneMatches)).slice(0, 2);
@@ -328,7 +328,7 @@ export function extractHeuristicKnowledge(text: string, businessNameHint?: strin
   const has247 = /24\/7|24\s*hours|emergency\s*service|urgent\s*dispatch/i.test(text);
 
   // Extract candidate services from heading-like or bullet lines
-  const potentialServices = lines.filter(l => 
+  const potentialServices = lines.filter(l =>
     l.length > 5 && l.length < 60 &&
     /repair|replacement|installation|cleaning|inspection|service|maintenance|drain|leak|water|hvac|roof|panel|wiring/i.test(l)
   ).slice(0, 8);
@@ -344,8 +344,8 @@ export function extractHeuristicKnowledge(text: string, businessNameHint?: strin
       "Preventative Maintenance & Tune-Ups"
     ],
     serviceAreas: ["Primary Metro Service Radius (25 miles)"],
-    emergencyPolicy: has247 
-      ? "24/7 on-call emergency dispatch with guaranteed live response." 
+    emergencyPolicy: has247
+      ? "24/7 on-call emergency dispatch with guaranteed live response."
       : "Standard response during business hours with priority dispatch queue.",
     estimatePolicy: "Free upfront estimates for standard repairs and scheduled installations.",
     pricingCues: [

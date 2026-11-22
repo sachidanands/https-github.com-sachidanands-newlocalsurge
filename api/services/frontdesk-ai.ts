@@ -5,7 +5,7 @@ import type {
   QualificationSummary,
   LeadUrgency,
   ScrapedKnowledge
-} from "../../src/types/frontdesk";
+} from "../../src/types/frontdesk.js";
 
 function sanitizePromptField(val: unknown, maxLen = 400): string {
   if (val === null || val === undefined) return "";
@@ -65,8 +65,8 @@ export function buildFrontdeskSystemPrompt(site: FrontdeskSite): string {
 
   const faqsList = (k.faqs && k.faqs.length > 0)
     ? k.faqs.slice(0, 8).map((f: { question: string; answer: string }) =>
-        `Q: ${sanitizePromptField(f.question, 180)}\nA: ${sanitizePromptField(f.answer, 400)}`
-      ).join("\n\n")
+      `Q: ${sanitizePromptField(f.question, 180)}\nA: ${sanitizePromptField(f.answer, 400)}`
+    ).join("\n\n")
     : "";
 
   const keyFactsList = (k.keyFacts && k.keyFacts.length > 0)
@@ -234,7 +234,7 @@ export async function* streamOpenAiCompatible(
           const json = JSON.parse(trimmed.slice(6));
           const delta = json.choices?.[0]?.delta?.content;
           if (delta) yield delta;
-        } catch {}
+        } catch { }
       }
     }
   }

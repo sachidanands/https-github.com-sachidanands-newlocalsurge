@@ -1,4 +1,4 @@
-import type { FrontdeskLead, FrontdeskSite } from "../../src/types/frontdesk";
+import type { FrontdeskLead, FrontdeskSite } from "../../src/types/frontdesk.js";
 
 function escapeHtml(text: string): string {
   if (!text) return "";
@@ -76,8 +76,8 @@ export async function dispatchLeadEmail(
   const urgencyBadge = isEmergency
     ? "🚨 EMERGENCY DISPATCH (24/7)"
     : isUrgent
-    ? "⚠️ HIGH PRIORITY LEAD"
-    : "📋 NEW SERVICE INQUIRY";
+      ? "⚠️ HIGH PRIORITY LEAD"
+      : "📋 NEW SERVICE INQUIRY";
 
   const urgencyColor = isEmergency ? "#dc2626" : isUrgent ? "#f59e0b" : "#10b981";
 
@@ -104,16 +104,16 @@ export async function dispatchLeadEmail(
         <h4 style="margin: 0 0 10px 0; color: #0f172a; font-size: 14px;">📸 Attached Customer Photos:</h4>
         <div style="display: flex; gap: 10px; flex-wrap: wrap;">
           ${safePhotoUrls.map(url => {
-            const safeSrc = escapeHtml(url);
-            if (url.startsWith("data:")) {
-              return `<img src="${safeSrc}" alt="Customer Damage Attachment" style="width: 120px; height: 120px; object-fit: cover; border-radius: 6px; border: 1px solid #cbd5e1;" />`;
-            }
-            return `
+      const safeSrc = escapeHtml(url);
+      if (url.startsWith("data:")) {
+        return `<img src="${safeSrc}" alt="Customer Damage Attachment" style="width: 120px; height: 120px; object-fit: cover; border-radius: 6px; border: 1px solid #cbd5e1;" />`;
+      }
+      return `
             <a href="${safeSrc}" target="_blank" rel="noopener noreferrer" style="display: inline-block;">
               <img src="${safeSrc}" alt="Customer Damage Attachment" style="width: 120px; height: 120px; object-fit: cover; border-radius: 6px; border: 1px solid #cbd5e1;" />
             </a>
           `;
-          }).join("")}
+    }).join("")}
         </div>
       </div>
     `

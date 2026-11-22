@@ -17,7 +17,7 @@ export default defineConfig(() => {
       sourcemap: false,
       modulePreload: {
         resolveDependencies(filename, deps, { hostId, hostType }) {
-          return deps.filter(dep => !dep.includes('vendor-pdf') && !dep.includes('data-directory') && !dep.includes('vendor-leaflet'));
+          return deps.filter(dep => !dep.includes('vendor-pdf') && !dep.includes('data-') && !dep.includes('vendor-leaflet'));
         },
       },
       rollupOptions: {
@@ -40,8 +40,14 @@ export default defineConfig(() => {
                 return 'vendor-pdf';
               }
             }
-            if (id.includes('/src/data/blogData') || id.includes('/src/data/directoryData') || id.includes('/src/data/locationsData')) {
+            if (id.includes('/src/data/blogData')) {
+              return 'data-blog';
+            }
+            if (id.includes('/src/data/directoryData')) {
               return 'data-directory';
+            }
+            if (id.includes('/src/data/locationsData')) {
+              return 'data-locations';
             }
           },
         },

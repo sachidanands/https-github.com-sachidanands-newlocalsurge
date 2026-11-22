@@ -1,4 +1,4 @@
-import type { FrontdeskSite } from "../../src/types/frontdesk";
+import type { FrontdeskSite } from "../../src/types/frontdesk.js";
 
 function escapeHtml(text: string): string {
   if (!text) return "";
@@ -228,8 +228,8 @@ export async function sendTrialPausedEmail(
     reason === "payment_failed"
       ? "your recent $5/mo PayPal subscription payment could not be processed after the 3-day grace period"
       : reason === "canceled"
-      ? "your billing period ended after cancellation"
-      : "your 30-day free trial and 3-day courtesy grace period concluded";
+        ? "your billing period ended after cancellation"
+        : "your 30-day free trial and 3-day courtesy grace period concluded";
 
   const body = `
     <p style="margin-top: 0;">Hi ${escapeHtml(site.contact_name || "there")},</p>

@@ -1,6 +1,6 @@
-import type { FrontdeskLead, FrontdeskSite } from "../../src/types/frontdesk";
-import { assertSafePublicUrl } from "./frontdesk-crawler";
-import { dispatchLeadEmail } from "./frontdesk-dispatch";
+import type { FrontdeskLead, FrontdeskSite } from "../../src/types/frontdesk.js";
+import { assertSafePublicUrl } from "./frontdesk-crawler.js";
+import { dispatchLeadEmail } from "./frontdesk-dispatch.js";
 
 export interface EndpointDeliveryResult {
   ok: boolean;

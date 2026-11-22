@@ -5,7 +5,7 @@ import type {
   FrontdeskEvent,
   FrontdeskEventType,
   FrontdeskLead
-} from "../../src/types/frontdesk";
+} from "../../src/types/frontdesk.js";
 
 const MAX_LOCAL_EVENTS = 20000;
 const VALID_TYPES = new Set<FrontdeskEventType>([

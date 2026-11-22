@@ -1,6 +1,6 @@
 import crypto from "crypto";
 import type express from "express";
-import type { FrontdeskSite } from "../../src/types/frontdesk";
+import type { FrontdeskSite } from "../../src/types/frontdesk.js";
 
 export const FRONTDESK_SESSION_COOKIE = "fd_session";
 const MAGIC_LINK_TTL_MS = 30 * 60 * 1000; // 30 minutes

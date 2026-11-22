@@ -41,14 +41,22 @@ export default function AdminLoginForm({ onLoginSuccess, onBackToHome }: AdminLo
         body: JSON.stringify({ username, password }),
       });
 
-      const data = await response.json();
+      const rawText = await response.text();
+      let data: any = null;
+      try {
+        data = rawText ? JSON.parse(rawText) : null;
+      } catch {
+        data = null;
+      }
 
-      if (response.ok && data.success) {
+      if (response.ok && data?.success) {
         sessionStorage.setItem('isAdminLoggedIn', 'true');
         sessionStorage.setItem('adminToken', data.token || '');
         onLoginSuccess();
+      } else if (data?.error) {
+        setError(data.error);
       } else {
-        setError(data.error || 'Authentication failed. Please verify credentials.');
+        setError(`Authentication failed (HTTP ${response.status}). Please verify server connectivity and try again.`);
       }
     } catch (err) {
       console.error('Error logging in:', err);
@@ -103,8 +111,8 @@ export default function AdminLoginForm({ onLoginSuccess, onBackToHome }: AdminLo
 
             {/* Username Input */}
             <div className="space-y-1.5">
-              <label 
-                htmlFor="admin-username" 
+              <label
+                htmlFor="admin-username"
                 className="block text-[10px] font-black uppercase tracking-wider text-[#4e524f] font-mono"
               >
                 Admin Username
@@ -128,8 +136,8 @@ export default function AdminLoginForm({ onLoginSuccess, onBackToHome }: AdminLo
 
             {/* Password Input */}
             <div className="space-y-1.5">
-              <label 
-                htmlFor="admin-password" 
+              <label
+                htmlFor="admin-password"
                 className="block text-[10px] font-black uppercase tracking-wider text-[#4e524f] font-mono"
               >
                 Password

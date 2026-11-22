@@ -3,7 +3,7 @@ import path from "path";
 import fs from "fs";
 import crypto from "crypto";
 import dotenv from "dotenv";
-import type { FrontdeskLead, LeadStatus, LeadUrgency } from "../src/types/frontdesk";
+import type { FrontdeskLead, LeadStatus, LeadUrgency } from "../src/types/frontdesk.js";
 import { crawlSiteKnowledge, assertSafePublicUrl } from "./services/frontdesk-crawler.js";
 import {
   buildFrontdeskSystemPrompt,
@@ -3039,10 +3039,10 @@ app.post("/api/pagespeed/analyze", async (req, res) => {
 
   try {
     const psiApiUrl = `https://pagespeedonline.googleapis.com/pagespeedonline/v5/runPagespeed?url=${encodeURIComponent(targetUrl)}&strategy=${psiStrategy}&category=performance&category=accessibility&category=best-practices&category=seo${apiKey && apiKey !== 'MY_GEMINI_API_KEY' ? `&key=${apiKey}` : ''}`;
-    
+
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 22000);
-    
+
     const response = await fetch(psiApiUrl, {
       signal: controller.signal,
       headers: { 'Accept': 'application/json' }
@@ -3064,7 +3064,7 @@ app.post("/api/pagespeed/analyze", async (req, res) => {
       // Core Web Vitals
       const lcp = audits['largest-contentful-paint']?.displayValue || '2.2 s';
       const lcpScore = audits['largest-contentful-paint']?.score ?? 0.82;
-      
+
       const inp = audits['interaction-to-next-paint']?.displayValue || audits['max-potential-fid']?.displayValue || '48 ms';
       const inpScore = audits['interaction-to-next-paint']?.score ?? audits['max-potential-fid']?.score ?? 0.95;
 
@@ -3154,7 +3154,7 @@ app.post("/api/pagespeed/analyze", async (req, res) => {
 
 function generateSimulatedPageSpeed(targetUrl: string, strategy: 'mobile' | 'desktop') {
   const isMobile = strategy === 'mobile';
-  
+
   return {
     success: true,
     source: 'simulated-audit',
@@ -5834,7 +5834,7 @@ app.post("/api/frontdesk/leads/create", async (req, res) => {
       meta: { channel: resolvedChannel }
     },
     supabase
-  ).catch(() => {});
+  ).catch(() => { });
 
   return res.json({
     success: true,
@@ -5923,7 +5923,7 @@ app.post("/api/frontdesk/chat", async (req, res) => {
         meta: { question: lastUserMsg.content.slice(0, 140) }
       },
       supabase
-    ).catch(() => {});
+    ).catch(() => { });
   }
 
   // Filter messages based on feature flags
@@ -6041,7 +6041,7 @@ app.post("/api/frontdesk/chat", async (req, res) => {
             meta: { channel: site.lead_delivery?.mode || "email" }
           },
           supabase
-        ).catch(() => {});
+        ).catch(() => { });
       }
 
       // Trigger configured Email + optional Webhook Endpoint delivery
@@ -6069,6 +6069,34 @@ app.post("/api/frontdesk/chat", async (req, res) => {
     res.end();
   }
 });
+
+/**
+ * Restores the `/api/...` pathname and preserves original query params when
+ * Vercel rewrites `/api/(.*)` to `/api?__vercel_path=$1`.
+ */
+export function handleVercelRequest(req: any, res: any) {
+  try {
+    const parsed = new URL(req?.url || "/", "http://localhost");
+    const forwardedPath = parsed.searchParams.get("__vercel_path");
+    if (forwardedPath !== null) {
+      parsed.searchParams.delete("__vercel_path");
+      const isRewrittenBase =
+        parsed.pathname === "/api" ||
+        parsed.pathname === "/api/" ||
+        parsed.pathname === "/api/index" ||
+        parsed.pathname === "/api/index.ts";
+      if (isRewrittenBase) {
+        const cleanSubpath = forwardedPath.replace(/^\/+/, "");
+        parsed.pathname = cleanSubpath ? `/api/${cleanSubpath}` : "/api";
+      }
+      const query = parsed.searchParams.toString();
+      req.url = parsed.pathname + (query ? `?${query}` : "");
+    }
+  } catch {
+    // Keep original req.url if URL parsing fails
+  }
+  return app(req, res);
+}
 
 export default app;
 

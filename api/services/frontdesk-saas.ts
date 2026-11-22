@@ -6,7 +6,7 @@ import type {
   PortalSite,
   SiteSubscription,
   SubscriptionStatus
-} from "../../src/types/frontdesk";
+} from "../../src/types/frontdesk.js";
 import {
   clearPortalSessionCookie,
   getPublicAppBaseUrl,
@@ -15,9 +15,9 @@ import {
   setPortalSessionCookie,
   userOwnsSite,
   verifyAndConsumeMagicLoginToken
-} from "./frontdesk-auth";
-import { getFrontdeskAnalytics, recordFrontdeskEvent } from "./frontdesk-analytics";
-import { assertSafePublicUrl, crawlSiteKnowledge } from "./frontdesk-crawler";
+} from "./frontdesk-auth.js";
+import { getFrontdeskAnalytics, recordFrontdeskEvent } from "./frontdesk-analytics.js";
+import { assertSafePublicUrl, crawlSiteKnowledge } from "./frontdesk-crawler.js";
 import {
   sendMagicLinkEmail,
   sendPaymentFailedEmail,
@@ -27,8 +27,8 @@ import {
   sendTrialCountdownEmail,
   sendTrialPausedEmail,
   sendWeeklyDigestEmail
-} from "./frontdesk-emails";
-import { deliverLeadToConfiguredChannels, sendTestLeadDelivery } from "./frontdesk-lead-delivery";
+} from "./frontdesk-emails.js";
+import { deliverLeadToConfiguredChannels, sendTestLeadDelivery } from "./frontdesk-lead-delivery.js";
 import {
   billingConfigured,
   cancelPaypalSubscription,
@@ -36,7 +36,7 @@ import {
   getPaypalConfig,
   getPaypalSubscription,
   verifyPaypalWebhookSignature
-} from "./paypal";
+} from "./paypal.js";
 
 export interface FrontdeskSaasDeps {
   getSupabase: () => Promise<any>;
@@ -526,8 +526,8 @@ export function buildPublicSiteResponse(
   const hiddenReason = !evalResult.widgetVisible
     ? evalResult.hiddenReason
     : !originCheck.allowed
-    ? "domain_not_allowed"
-    : undefined;
+      ? "domain_not_allowed"
+      : undefined;
 
   const wc = { ...site.widget_config };
   if (
@@ -995,8 +995,8 @@ export function registerFrontdeskSaasRoutes(app: express.Application, deps: Fron
             typeof req.headers.origin === "string"
               ? req.headers.origin
               : typeof req.headers.referer === "string"
-              ? req.headers.referer
-              : null;
+                ? req.headers.referer
+                : null;
           const nowIso = new Date().toISOString();
           const lastSeenMs = site.last_seen_at ? new Date(site.last_seen_at).getTime() : 0;
           const shouldPersistInstall = !site.installed_at || Date.now() - lastSeenMs > 5 * 60 * 1000;
@@ -1349,8 +1349,8 @@ export function registerFrontdeskSaasRoutes(app: express.Application, deps: Fron
       message: foundOnPage
         ? "Snippet detected on your website! Your chatbot is ready."
         : site.installed_at
-        ? "Snippet traffic seen recently (could not find directly in raw homepage HTML — may load via GTM or a subpage)."
-        : "Snippet not found yet. Make sure it's pasted right before </body> and published."
+          ? "Snippet traffic seen recently (could not find directly in raw homepage HTML — may load via GTM or a subpage)."
+          : "Snippet not found yet. Make sure it's pasted right before </body> and published."
     });
   });
 
@@ -1824,8 +1824,8 @@ export function registerFrontdeskSaasRoutes(app: express.Application, deps: Fron
         const nextStatus: SubscriptionStatus = site.is_comped
           ? "comped"
           : site.subscription?.paypal_subscription_id
-          ? "active"
-          : "trialing";
+            ? "active"
+            : "trialing";
         site.subscription = { ...(site.subscription || { status: nextStatus }), status: nextStatus, pause_reason: null };
       }
       await saveSiteUnified(site, deps);

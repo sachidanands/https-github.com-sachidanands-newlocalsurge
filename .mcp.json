@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "resend": {
+      "command": "node",
+      "args": [
+        "/home/ved/Websites/local-tools/resend-mcp/dist/index.js"
+      ],
+      "env": {
+        "RESEND_API_KEY": "re_fRcPdieE_NPuiAhFwNYGdcefFaxMCyN5z"
+      }
+    }
+  }
+}
