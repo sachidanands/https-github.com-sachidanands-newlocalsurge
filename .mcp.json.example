@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "resend": {
+      "command": "node",
+      "args": [
+        "./local-tools/resend-mcp/dist/index.js"
+      ]
+    }
+  }
+}

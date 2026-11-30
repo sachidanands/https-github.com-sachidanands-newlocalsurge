@@ -5772,6 +5772,12 @@ app.post("/api/frontdesk/leads/create", async (req, res) => {
     : [];
 
   const site = await getSiteByIdUnified(String(siteId).trim().slice(0, 100), frontdeskSaasDeps);
+  if (site) {
+    const originCheck = checkSiteOriginLock(req, site);
+    if (!originCheck.allowed) {
+      return res.status(403).json({ success: false, error: "This chatbot is locked to its registered domain." });
+    }
+  }
   const newLeadId = `flead_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 6)}`;
   const resolvedChannel = site?.lead_delivery?.mode || dispatchChannel;
   const newLead: FrontdeskLead = {
