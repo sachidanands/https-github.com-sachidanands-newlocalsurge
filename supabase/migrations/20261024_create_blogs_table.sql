@@ -50,7 +50,8 @@ BEGIN
     CREATE POLICY "Service role full access on blogs"
     ON public.blogs
     FOR ALL
-    USING (true)
-    WITH CHECK (true);
+    TO service_role
+    USING (auth.role() = 'service_role')
+    WITH CHECK (auth.role() = 'service_role');
   END IF;
 END $$;

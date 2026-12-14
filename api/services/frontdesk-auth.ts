@@ -201,7 +201,42 @@ export function clearPortalSessionCookie(res: express.Response, req?: express.Re
   res.setHeader("Set-Cookie", parts.join("; "));
 }
 
-export function userOwnsSite(site: Pick<FrontdeskSite, "contact_email"> | null | undefined, sessionEmail: string): boolean {
-  if (!site?.contact_email || !sessionEmail) return false;
+export function userOwnsSite(
+  site: Pick<FrontdeskSite, "contact_email" | "is_internal"> | null | undefined,
+  sessionEmail: string
+): boolean {
+  if (!site?.contact_email || site.is_internal || !sessionEmail) return false;
   return site.contact_email.trim().toLowerCase() === sessionEmail.trim().toLowerCase();
+}
+
+export function isTrustedPortalMutationOrigin(req: express.Request): boolean {
+  const secFetchSite = String(req.headers["sec-fetch-site"] || "").toLowerCase();
+  if (secFetchSite === "cross-site") {
+    return false;
+  }
+
+  const origin = typeof req.headers.origin === "string" ? req.headers.origin.trim() : "";
+  const referer = typeof req.headers.referer === "string" ? req.headers.referer.trim() : "";
+  const source = origin || referer;
+  if (!source) {
+    return secFetchSite === "same-origin";
+  }
+
+  try {
+    const parsed = new URL(source);
+    const host = parsed.hostname.toLowerCase();
+    if (host === "localsurgeseo.com" || host === "www.localsurgeseo.com") {
+      return parsed.protocol === "https:";
+    }
+    const expectedBase = new URL(getPublicAppBaseUrl(req));
+    if (parsed.origin === expectedBase.origin) {
+      return true;
+    }
+    if (process.env.NODE_ENV !== "production" && (host === "localhost" || host === "127.0.0.1")) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
 }

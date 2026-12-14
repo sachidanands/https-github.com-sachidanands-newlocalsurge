@@ -4,7 +4,7 @@ import fs from "fs";
 import crypto from "crypto";
 import dotenv from "dotenv";
 import type { FrontdeskLead, LeadStatus, LeadUrgency } from "../src/types/frontdesk.js";
-import { crawlSiteKnowledge, assertSafePublicUrl } from "./services/frontdesk-crawler.js";
+import { crawlSiteKnowledge, assertSafePublicUrl, safeFetchHtml } from "./services/frontdesk-crawler.js";
 import {
   buildFrontdeskSystemPrompt,
   formatGeminiContents,
@@ -122,7 +122,7 @@ app.use((req, res, next) => {
   res.setHeader("X-Frame-Options", "SAMEORIGIN");
   res.setHeader(
     "Content-Security-Policy",
-    "default-src 'self'; script-src 'self' 'unsafe-inline' https://www.clarity.ms https://scripts.clarity.ms https://*.clarity.ms https://static.cloudflareinsights.com https://www.googletagmanager.com https://connect.facebook.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https: https://images.unsplash.com https://localsurgeseo.com https://*.tile.openstreetmap.org https://tile.openstreetmap.org https://www.facebook.com https://www.google-analytics.com https://shield.sitelock.com https://*.sitelock.com https://c.bing.com; connect-src 'self' https://www.clarity.ms https://*.clarity.ms https://c.bing.com https://cloudflareinsights.com https://static.cloudflareinsights.com https://www.google-analytics.com https://*.google-analytics.com https://region1.google-analytics.com https://api.allorigins.win; frame-src 'self' https://www.googletagmanager.com;"
+    "default-src 'self'; script-src 'self' 'unsafe-inline' https://www.clarity.ms https://scripts.clarity.ms https://*.clarity.ms https://static.cloudflareinsights.com https://www.googletagmanager.com https://connect.facebook.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https: https://images.unsplash.com https://localsurgeseo.com https://*.tile.openstreetmap.org https://tile.openstreetmap.org https://www.facebook.com https://www.google-analytics.com https://shield.sitelock.com https://*.sitelock.com https://c.bing.com; connect-src 'self' https://www.clarity.ms https://*.clarity.ms https://c.bing.com https://cloudflareinsights.com https://static.cloudflareinsights.com https://www.google-analytics.com https://*.google-analytics.com https://region1.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com https://*.googletagmanager.com https://stats.g.doubleclick.net https://www.facebook.com https://connect.facebook.net; frame-src 'self' https://www.googletagmanager.com;"
   );
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
   next();
@@ -3006,6 +3006,37 @@ app.post("/api/seo-tool/analyze", async (req, res) => {
   res.json(fallback);
 });
 
+// First-party SSRF-protected HTML inspector for Micro-Tools (replaces external third-party CORS proxy)
+app.post("/api/seo-tool/fetch-html", async (req, res) => {
+  const ip = getClientIp(req);
+  if (isToolRateLimited(ip)) {
+    return res.status(429).json({ ok: false, error: "Too many scan requests from this IP. Please wait a few minutes." });
+  }
+
+  const rawUrl = String(req.body?.url || "").trim();
+  if (!rawUrl) {
+    return res.status(400).json({ ok: false, error: "Website URL is required." });
+  }
+
+  const targetUrl = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
+  if (!(await assertSafePublicUrl(targetUrl))) {
+    return res.status(400).json({ ok: false, error: "Invalid or restricted domain." });
+  }
+
+  const fetched = await safeFetchHtml(
+    targetUrl,
+    { "User-Agent": "LocalSurge-SEOScanner/2.0 (+https://localsurgeseo.com)" },
+    8000,
+    3,
+    300_000
+  );
+  if (!fetched) {
+    return res.status(502).json({ ok: false, error: "Unable to fetch target page HTML." });
+  }
+
+  return res.json({ ok: true, html: fetched.html, finalUrl: fetched.finalUrl });
+});
+
 // Google PageSpeed Insights v5 API Analysis Endpoint
 app.post("/api/pagespeed/analyze", async (req, res) => {
   const ip = getClientIp(req);
@@ -3872,16 +3903,15 @@ app.delete("/api/blog/drafts/:id", requireAdmin, (req, res) => {
   res.json({ success: true });
 });
 
-// Cache purge endpoint: accessible via admin auth or configured secret header / query param
-app.all("/api/blog/purge-cache", (req, res) => {
+// Cache purge endpoint: POST-only, accessible via admin auth or configured secret header (no query-string secrets)
+app.post("/api/blog/purge-cache", (req, res) => {
   const secretHeader = req.headers["x-purge-secret"];
-  const secretQuery = req.query.secret;
   const configuredSecret = process.env.BLOG_PURGE_SECRET;
 
   const hasValidPurgeSecret =
     Boolean(configuredSecret) &&
-    ((typeof secretHeader === "string" && safeEqualStrings(secretHeader, configuredSecret!)) ||
-      (typeof secretQuery === "string" && safeEqualStrings(secretQuery, configuredSecret!)));
+    typeof secretHeader === "string" &&
+    safeEqualStrings(secretHeader, configuredSecret!);
 
   const isAuthorized = isAdminRequest(req) || hasValidPurgeSecret;
 
@@ -5243,26 +5273,39 @@ app.get("/api/frontdesk/checkout-url", async (req, res) => {
 // 3c. POST /api/frontdesk/webhook/lemonsqueezy - Instant LemonSqueezy Subscription Activation
 app.post("/api/frontdesk/webhook/lemonsqueezy", async (req: any, res) => {
   const secret = process.env.LEMONSQUEEZY_WEBHOOK_SECRET;
-  const signature = req.headers["x-signature"] as string;
+  const signature = req.headers["x-signature"] as string | undefined;
 
-  if (secret && signature) {
-    try {
-      const raw = req.rawBody || JSON.stringify(req.body);
-      const hmac = crypto.createHmac("sha256", secret);
-      const digest = Buffer.from(hmac.update(raw).digest("hex"), "utf8");
-      const checksum = Buffer.from(signature, "utf8");
-      if (checksum.length !== digest.length || !crypto.timingSafeEqual(digest, checksum)) {
-        console.warn("⚠️ Invalid LemonSqueezy webhook signature");
-        return res.status(403).json({ error: "Invalid webhook signature" });
-      }
-    } catch (err) {
-      console.warn("⚠️ LemonSqueezy signature verification error:", err);
-      return res.status(403).json({ error: "Signature verification failed" });
-    }
+  if (!secret || !signature) {
+    return res.status(401).json({ error: "Webhook signature verification required" });
   }
 
-  const eventName = req.body?.meta?.event_name || req.body?.event_name || "unknown";
+  try {
+    const raw = req.rawBody || JSON.stringify(req.body);
+    const hmac = crypto.createHmac("sha256", secret);
+    const digest = Buffer.from(hmac.update(raw).digest("hex"), "utf8");
+    const checksum = Buffer.from(signature, "utf8");
+    if (checksum.length !== digest.length || !crypto.timingSafeEqual(digest, checksum)) {
+      console.warn("⚠️ Invalid LemonSqueezy webhook signature");
+      return res.status(403).json({ error: "Invalid webhook signature" });
+    }
+  } catch (err) {
+    console.warn("⚠️ LemonSqueezy signature verification error:", err);
+    return res.status(403).json({ error: "Signature verification failed" });
+  }
+
+  const eventName = String(req.body?.meta?.event_name || req.body?.event_name || "unknown");
   console.log(`📥 Received LemonSqueezy webhook event: ${eventName}`);
+
+  const PAID_ACTIVATION_EVENTS = new Set([
+    "subscription_created",
+    "subscription_updated",
+    "subscription_payment_success",
+    "subscription_resumed",
+    "order_created"
+  ]);
+  if (!PAID_ACTIVATION_EVENTS.has(eventName)) {
+    return res.json({ received: true, ignored: true, eventName });
+  }
 
   // Retrieve custom_data.site_id from checkout metadata
   const customData = req.body?.meta?.custom_data || {};

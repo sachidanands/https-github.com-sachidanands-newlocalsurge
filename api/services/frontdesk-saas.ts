@@ -1,4 +1,5 @@
 import express from "express";
+import crypto from "crypto";
 import type {
   FrontdeskLead,
   FrontdeskSite,
@@ -12,12 +13,13 @@ import {
   getPublicAppBaseUrl,
   getSessionEmailFromRequest,
   issueMagicLoginToken,
+  isTrustedPortalMutationOrigin,
   setPortalSessionCookie,
   userOwnsSite,
   verifyAndConsumeMagicLoginToken
 } from "./frontdesk-auth.js";
 import { getFrontdeskAnalytics, recordFrontdeskEvent } from "./frontdesk-analytics.js";
-import { assertSafePublicUrl, crawlSiteKnowledge } from "./frontdesk-crawler.js";
+import { assertSafePublicUrl, crawlSiteKnowledge, safeFetchHtml } from "./frontdesk-crawler.js";
 import {
   sendMagicLinkEmail,
   sendPaymentFailedEmail,
@@ -241,7 +243,7 @@ export async function findSitesByEmail(email: string, deps: FrontdeskSaasDeps): 
   const target = email.trim().toLowerCase();
   if (!target) return [];
   const all = await listAllSites(deps);
-  return all.filter((s) => s.contact_email?.trim().toLowerCase() === target);
+  return all.filter((s) => !s.is_internal && s.contact_email?.trim().toLowerCase() === target);
 }
 
 export async function findDuplicateTrialSite(
@@ -257,19 +259,17 @@ export async function findDuplicateTrialSite(
 
   return (
     all.find((s) => {
-      if (s.is_internal) return false;
       const sameEmail = Boolean(normEmail && s.contact_email?.trim().toLowerCase() === normEmail);
       const sameHost = Boolean(normHost && normalizeRootHost(s.website_url) === normHost);
       const samePrefix = (s.path_prefix || "").trim().toLowerCase() === normPrefix;
       return sameEmail && sameHost && samePrefix;
     }) ||
     all.find((s) => {
-      if (s.is_internal) return false;
       const sameHost = Boolean(normHost && normalizeRootHost(s.website_url) === normHost);
       const samePrefix = (s.path_prefix || "").trim().toLowerCase() === normPrefix;
       return sameHost && samePrefix;
     }) ||
-    all.find((s) => !s.is_internal && Boolean(normEmail && s.contact_email?.trim().toLowerCase() === normEmail)) ||
+    all.find((s) => Boolean(normEmail && s.contact_email?.trim().toLowerCase() === normEmail)) ||
     null
   );
 }
@@ -486,7 +486,7 @@ export async function evaluateSubscriptionLifecycle(
 }
 
 export function checkSiteOriginLock(req: express.Request, site: FrontdeskSite): { allowed: boolean } {
-  if (!site.website_url || site.is_internal || !site.contact_email) {
+  if (!site.website_url) {
     return { allowed: true };
   }
   const registeredHost = normalizeRootHost(site.website_url);
@@ -495,10 +495,13 @@ export function checkSiteOriginLock(req: express.Request, site: FrontdeskSite): 
   const originHeader = typeof req.headers.origin === "string" ? req.headers.origin : "";
   const refererHeader = typeof req.headers.referer === "string" ? req.headers.referer : "";
   const caller = originHeader || refererHeader;
-  if (!caller) return { allowed: true };
+  if (!caller) {
+    // Internal agency widget allows same-origin no-referrer requests; external tenant widgets fail closed
+    return { allowed: Boolean(site.is_internal || !site.contact_email) };
+  }
 
   const callerHost = normalizeRootHost(caller);
-  if (!callerHost) return { allowed: true };
+  if (!callerHost) return { allowed: false };
 
   if (
     callerHost === "localhost" ||
@@ -811,6 +814,13 @@ export function registerFrontdeskSaasRoutes(app: express.Application, deps: Fron
 
       const duplicate = await findDuplicateTrialSite(cleanEmail, fullUrl, deps, cleanPathPrefix);
       if (duplicate) {
+        if (duplicate.is_internal) {
+          return res.status(409).json({
+            success: false,
+            existingAccount: true,
+            error: "This domain or email address is reserved by Local Surge SEO."
+          });
+        }
         const registeredEmail = (duplicate.contact_email || "").trim().toLowerCase();
         const sameOwnerEmail = registeredEmail === cleanEmail;
         if (registeredEmail) {
@@ -925,12 +935,13 @@ export function registerFrontdeskSaasRoutes(app: express.Application, deps: Fron
       }
 
       const scriptTag = `<script src="https://localsurgeseo.com/widget.js" data-site-id="${siteId}" defer></script>`;
+      const safePortalUrl = `${getPublicAppBaseUrl(req)}/ai-frontdesk/dashboard?siteId=${encodeURIComponent(siteId)}`;
       return res.json({
         success: true,
         siteId,
         trialEndsAt,
         scriptTag,
-        dashboardUrl: magic.url,
+        dashboardUrl: safePortalUrl,
         pathPrefix: cleanPathPrefix || undefined,
         emailDispatched: emailResult.success,
         emailError: emailResult.success ? undefined : emailResult.error,
@@ -981,6 +992,14 @@ export function registerFrontdeskSaasRoutes(app: express.Application, deps: Fron
         return res.status(400).json({ ok: false, error: "Unsupported event type." });
       }
 
+      const site = await getSiteByIdUnified(String(siteId), deps);
+      if (!site) {
+        return res.status(404).json({ ok: false, error: "Chatbot site not found." });
+      }
+      if (!checkSiteOriginLock(req, site).allowed) {
+        return res.status(403).json({ ok: false, error: "This chatbot is locked to its registered domain." });
+      }
+
       const supabase = await deps.getSupabase();
       const recorded = await recordFrontdeskEvent(
         { siteId: String(siteId), sessionId: sessionId ? String(sessionId) : null, type, value, meta },
@@ -989,29 +1008,40 @@ export function registerFrontdeskSaasRoutes(app: express.Application, deps: Fron
 
       // Mark widget as installed & seen on real `load` events
       if (type === "load") {
-        const site = await getSiteByIdUnified(String(siteId), deps);
-        if (site) {
-          const originHeader =
-            typeof req.headers.origin === "string"
-              ? req.headers.origin
-              : typeof req.headers.referer === "string"
-                ? req.headers.referer
-                : null;
-          const nowIso = new Date().toISOString();
-          const lastSeenMs = site.last_seen_at ? new Date(site.last_seen_at).getTime() : 0;
-          const shouldPersistInstall = !site.installed_at || Date.now() - lastSeenMs > 5 * 60 * 1000;
-          if (shouldPersistInstall) {
-            site.installed_at = site.installed_at || nowIso;
-            site.last_seen_at = nowIso;
-            if (originHeader) site.last_seen_origin = originHeader.slice(0, 200);
-            await saveSiteUnified(site, deps);
-          }
+        const originHeader =
+          typeof req.headers.origin === "string"
+            ? req.headers.origin
+            : typeof req.headers.referer === "string"
+              ? req.headers.referer
+              : null;
+        const nowIso = new Date().toISOString();
+        const lastSeenMs = site.last_seen_at ? new Date(site.last_seen_at).getTime() : 0;
+        const shouldPersistInstall = !site.installed_at || Date.now() - lastSeenMs > 5 * 60 * 1000;
+        if (shouldPersistInstall) {
+          site.installed_at = site.installed_at || nowIso;
+          site.last_seen_at = nowIso;
+          if (originHeader) site.last_seen_origin = originHeader.slice(0, 200);
+          await saveSiteUnified(site, deps);
         }
       }
 
       return res.json({ ok: recorded });
     }
   );
+
+  // CSRF Origin defense for all state-changing cookie-authenticated customer portal endpoints
+  app.use("/api/frontdesk/portal", (req, res, next) => {
+    if (["GET", "HEAD", "OPTIONS"].includes(req.method.toUpperCase())) {
+      return next();
+    }
+    if (!isTrustedPortalMutationOrigin(req)) {
+      return res.status(403).json({
+        ok: false,
+        error: "Forbidden: Cross-site request blocked."
+      });
+    }
+    next();
+  });
 
   // 2. Customer Portal Auth: Magic Link Request, Verify, Logout, Me
   app.post("/api/frontdesk/portal/auth/request-link", async (req, res) => {
@@ -1320,15 +1350,16 @@ export function registerFrontdeskSaasRoutes(app: express.Application, deps: Fron
     let foundOnPage = false;
     let inspectedUrl = site.website_url;
     try {
-      const resp = await fetch(site.website_url, {
-        headers: { "User-Agent": "LocalSurge-InstallChecker/1.0" },
-        redirect: "follow",
-        signal: AbortSignal.timeout(7000)
-      });
-      inspectedUrl = resp.url || site.website_url;
-      if (resp.ok) {
-        const html = (await resp.text()).slice(0, 500_000);
-        const hasScript = /widget\.js/i.test(html) && html.includes(site.id);
+      const fetched = await safeFetchHtml(
+        site.website_url,
+        { "User-Agent": "LocalSurge-InstallChecker/1.0" },
+        7000,
+        3,
+        500_000
+      );
+      if (fetched) {
+        inspectedUrl = fetched.finalUrl || site.website_url;
+        const hasScript = /widget\.js/i.test(fetched.html) && fetched.html.includes(site.id);
         foundOnPage = hasScript;
       }
     } catch {
@@ -1678,7 +1709,15 @@ export function registerFrontdeskSaasRoutes(app: express.Application, deps: Fron
     const authHeader = String(req.headers.authorization || "");
     const bearer = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
 
-    const validCron = Boolean(cronSecret && bearer && bearer === cronSecret);
+    const validCron = Boolean(
+      cronSecret &&
+        bearer &&
+        cronSecret.length === bearer.length &&
+        crypto.timingSafeEqual(
+          crypto.createHash("sha256").update(bearer).digest(),
+          crypto.createHash("sha256").update(cronSecret).digest()
+        )
+    );
     const validAdmin = deps.isAdminRequest(req);
     if (!validCron && !validAdmin) {
       return res.status(401).json({ ok: false, error: "Unauthorized cron trigger." });

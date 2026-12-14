@@ -83,30 +83,14 @@ BEGIN
     SELECT 1 FROM pg_policies WHERE tablename = 'frontdesk_sites' AND policyname = 'Service Role Full Access Sites'
   ) THEN
     CREATE POLICY "Service Role Full Access Sites" ON public.frontdesk_sites
-      FOR ALL USING (auth.role() = 'service_role');
+      FOR ALL TO service_role USING (auth.role() = 'service_role') WITH CHECK (auth.role() = 'service_role');
   END IF;
 
   IF NOT EXISTS (
     SELECT 1 FROM pg_policies WHERE tablename = 'frontdesk_leads' AND policyname = 'Service Role Full Access Leads'
   ) THEN
     CREATE POLICY "Service Role Full Access Leads" ON public.frontdesk_leads
-      FOR ALL USING (auth.role() = 'service_role');
-  END IF;
-
-  -- Allow public read on active widget site configurations (by explicit site id)
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_policies WHERE tablename = 'frontdesk_sites' AND policyname = 'Public Widget Site Read'
-  ) THEN
-    CREATE POLICY "Public Widget Site Read" ON public.frontdesk_sites
-      FOR SELECT USING (status = 'active');
-  END IF;
-
-  -- Allow public insert of new qualified leads from the FrontDesk widget
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_policies WHERE tablename = 'frontdesk_leads' AND policyname = 'Public Lead Submission'
-  ) THEN
-    CREATE POLICY "Public Lead Submission" ON public.frontdesk_leads
-      FOR INSERT WITH CHECK (true);
+      FOR ALL TO service_role USING (auth.role() = 'service_role') WITH CHECK (auth.role() = 'service_role');
   END IF;
 END $$;
 

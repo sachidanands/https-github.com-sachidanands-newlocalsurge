@@ -336,15 +336,22 @@ Generated via Local Surge SEO Free Diagnostic Suite (https://localsurgeseo.com/s
     }
 
     try {
-      // 100% Client-Side Browser Scan using fetch + DOMParser (with CORS proxy fallback if needed)
+      // First-party SSRF-protected HTML scan (replaces external third-party CORS proxy)
       let htmlText = '';
       try {
-        const res = await fetch(`https://api.allorigins.win/raw?url=${encodeURIComponent(urlToScan)}`);
+        const res = await fetch('/api/seo-tool/fetch-html', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: urlToScan })
+        });
         if (res.ok) {
-          htmlText = await res.text();
+          const payload = await res.json();
+          if (payload?.ok && typeof payload.html === 'string') {
+            htmlText = payload.html;
+          }
         }
       } catch (err) {
-        console.warn('CORS fetch fallback triggered');
+        console.warn('HTML scan fetch fallback triggered');
       }
 
       if (!htmlText) {

@@ -164,7 +164,7 @@ async function readBoundedResponseText(resp: Response, maxBytes: number): Promis
   return Buffer.concat(chunks.map((c) => Buffer.from(c))).toString("utf-8");
 }
 
-async function safeFetchHtml(
+export async function safeFetchHtml(
   inputUrl: string,
   headers: Record<string, string>,
   timeoutMs = 12000,

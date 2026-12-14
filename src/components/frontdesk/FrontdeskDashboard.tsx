@@ -76,6 +76,8 @@ export default function FrontdeskDashboard({ onBackToLanding }: FrontdeskDashboa
       const siteParam = params.get('siteId');
 
       if (magicToken) {
+        // Strip sensitive one-time magic token from URL immediately before network calls or deferred analytics run
+        window.history.replaceState({}, '', '/ai-frontdesk/dashboard');
         const verified = await verifyMagicToken(magicToken);
         if (!active) return;
         if (!verified.ok) {
@@ -83,7 +85,6 @@ export default function FrontdeskDashboard({ onBackToLanding }: FrontdeskDashboa
             verified.error || 'That login link expired or was already used. Request a fresh link below.'
           );
         }
-        window.history.replaceState({}, '', '/ai-frontdesk/dashboard');
       } else if (paypalStatus || siteParam) {
         window.history.replaceState({}, '', '/ai-frontdesk/dashboard');
       }
