@@ -114,6 +114,18 @@ export interface LeadInput {
   keywords: string;
   hasGBP: boolean;
   gbpLink?: string;
+  firstName?: string;
+  lastName?: string;
+  ownsBusiness?: boolean | null;
+  businessType?: string;
+  subject?: string;
+  message?: string;
+  consentEmail?: boolean;
+  consentCall?: boolean;
+  consentSms?: boolean;
+  /** Flag for outreach: which channels the lead agreed to */
+  contactConsent?: 'email_only' | 'email_call' | 'email_sms' | 'email_call_sms';
+  attribution?: Record<string, string> | null;
 }
 
 export interface SEOAuditResult {

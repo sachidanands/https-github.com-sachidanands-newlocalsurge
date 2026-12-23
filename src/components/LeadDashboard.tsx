@@ -4,7 +4,7 @@ import BlogStudioDashboard from './BlogStudioDashboard';
 import AdminAccountsTab from './frontdesk/AdminAccountsTab';
 import { 
   Users, Calendar, BarChart3, TrendingUp, Sliders, CheckSquare, Trash2, Save, 
-  MessageSquare, FileText, ExternalLink, RefreshCw, Eye, Sparkles, Phone, Mail, Globe, MapPin,
+  MessageSquare, FileText, ExternalLink, RefreshCw, Eye, Sparkles, Phone, Mail, CheckCircle, Globe, MapPin,
   Plus, Minus, Settings, ListChecks, Lock, Search, AlertCircle, AlertTriangle, CheckCircle2,
   Zap, ShieldCheck, Activity, Download, BookOpen, Rocket
 } from 'lucide-react';
@@ -980,6 +980,30 @@ NOTIFY pgrst, 'reload schema';`}
                             <a href={`tel:${selectedLead.input.phone}`} className="mt-1 block text-[#123e35] font-bold hover:underline">{selectedLead.input.phone}</a>
                           </div>
                         </div>
+
+                        <div className="flex items-center gap-2.5 text-xs text-[#2d2f2d] font-semibold">
+                          <CheckCircle className="w-4 h-4 text-[#888b88] shrink-0" />
+                          <div>
+                            <p className="text-[9px] text-[#4e524f] font-bold uppercase leading-none">Contact Consent</p>
+                            <p className={`mt-1 font-bold ${selectedLead.input.consentCall || selectedLead.input.consentSms ? 'text-emerald-700' : 'text-[#bc5f40]'}`}>
+                              {{
+                                email_only: 'Email only',
+                                email_call: 'Email + Call',
+                                email_sms: 'Email + SMS',
+                                email_call_sms: 'Email + Call + SMS'
+                              }[selectedLead.input.contactConsent || 'email_only']}
+                            </p>
+                          </div>
+                        </div>
+                        {selectedLead.input.businessType && (
+                          <div className="flex items-center gap-2.5 text-xs text-[#2d2f2d] font-semibold">
+                            <Users className="w-4 h-4 text-[#888b88] shrink-0" />
+                            <div>
+                              <p className="text-[9px] text-[#4e524f] font-bold uppercase leading-none">Business Type</p>
+                              <p className="mt-1 text-[#1a1c1a]">{selectedLead.input.businessType}</p>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     </div>
 

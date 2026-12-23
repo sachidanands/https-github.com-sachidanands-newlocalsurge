@@ -618,8 +618,20 @@ export default function App() {
   };
 
   // Simple Contact form states
-  const [cntName, setCntName] = useState('');
+  const [cntFirstName, setCntFirstName] = useState('');
+  const [cntLastName, setCntLastName] = useState('');
+  const cntName = `${cntFirstName.trim()} ${cntLastName.trim()}`.trim();
   const [cntEmail, setCntEmail] = useState('');
+  const [cntPhone, setCntPhone] = useState('');
+  const [cntOwnsBusiness, setCntOwnsBusiness] = useState<'' | 'yes' | 'no'>('');
+  const [cntBusinessName, setCntBusinessName] = useState('');
+  const [cntBusinessType, setCntBusinessType] = useState('');
+  const [cntHasWebsite, setCntHasWebsite] = useState<'' | 'yes' | 'no'>('');
+  const [cntWebsiteUrl, setCntWebsiteUrl] = useState('');
+  const [cntConsentCall, setCntConsentCall] = useState(false);
+  const [cntConsentSms, setCntConsentSms] = useState(false);
+  const [contactSubmitting, setContactSubmitting] = useState(false);
+  const [contactError, setContactError] = useState('');
   const [cntMessage, setCntMessage] = useState('');
   const [cntSubject, setCntSubject] = useState('');
   const [cntPlan, setCntPlan] = useState('');
@@ -1082,17 +1094,95 @@ export default function App() {
 
   const handleContactSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!cntEmail.trim() || !cntName.trim()) return;
+    if (contactSubmitting) return;
+    setContactError('');
 
-    // Immediately generate and download the PDF brief
+    if (!cntEmail.trim() || !cntFirstName.trim() || !cntLastName.trim()) {
+      setContactError('Please enter your first name, last name and email address.');
+      return;
+    }
+    const phoneDigits = cntPhone.replace(/\D/g, '');
+    if (cntPhone.trim() && (phoneDigits.length < 7 || phoneDigits.length > 15)) {
+      setContactError('Please enter a valid phone number (including area code).');
+      return;
+    }
+    if ((cntConsentCall || cntConsentSms) && !phoneDigits) {
+      setContactError('Please add your phone number so we can call or text you back.');
+      return;
+    }
+    if (cntOwnsBusiness === 'yes' && !cntBusinessType.trim()) {
+      setContactError('Please tell us what type of business you run.');
+      return;
+    }
+    if (cntHasWebsite === 'yes' && !cntWebsiteUrl.trim()) {
+      setContactError('Please add your website URL.');
+      return;
+    }
+
     const selectedPlanId = cntPlan || 'custom';
-    await handleGeneratePDF(selectedPlanId, cntName, cntEmail);
+    const plan = PLANS.find(p => p.id === selectedPlanId);
 
+    // Lightweight attribution so we can see which channels actually bring leads
+    let attribution: Record<string, string> = {};
+    try {
+      const params = new URLSearchParams(window.location.search);
+      ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'gclid', 'fbclid'].forEach(k => {
+        const v = params.get(k);
+        if (v) attribution[k] = v.slice(0, 200);
+      });
+      if (document.referrer) attribution.referrer = document.referrer.slice(0, 300);
+      attribution.landing_path = window.location.pathname.slice(0, 200);
+    } catch { /* non-critical */ }
+
+    const contactLead = {
+      planId: selectedPlanId,
+      firstName: cntFirstName.trim(),
+      lastName: cntLastName.trim(),
+      contactName: cntName,
+      businessName: cntOwnsBusiness === 'yes' && cntBusinessName.trim() ? cntBusinessName.trim() : '',
+      email: cntEmail.trim(),
+      phone: cntPhone.trim(),
+      ownsBusiness: cntOwnsBusiness === '' ? null : cntOwnsBusiness === 'yes',
+      businessType: cntOwnsBusiness === 'yes' ? cntBusinessType.trim() : '',
+      hasWebsite: cntHasWebsite === '' ? null : cntHasWebsite === 'yes',
+      website: cntHasWebsite === 'yes' ? cntWebsiteUrl.trim() : '',
+      subject: cntSubject.trim(),
+      message: cntMessage.trim(),
+      consentEmail: true,
+      consentCall: cntConsentCall,
+      consentSms: cntConsentSms,
+      attribution
+    };
+
+    setContactSubmitting(true);
+    try {
+      const response = await fetch('/api/leads/contact', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(contactLead)
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        setContactError(data.error || 'We could not submit your request. Please try again or email contact@localsurgeseo.com.');
+        return;
+      }
+    } catch (err) {
+      console.error(err);
+      setContactError('Network error — please check your connection and try again, or email contact@localsurgeseo.com.');
+      return;
+    } finally {
+      setContactSubmitting(false);
+    }
+
+    // Saved successfully — now show confirmation and generate the PDF brief
     setContactSuccess(true);
+    handleGeneratePDF(selectedPlanId, cntName, cntEmail).catch(err => console.warn('PDF generation failed:', err));
+    if (isAdminLoggedIn) {
+      fetchLeads();
+    }
 
     // Google Analytics 4 (GA4) Lead and Contact Inquiry Tracking
     try {
-      const plan = PLANS.find(p => p.id === selectedPlanId);
       trackContactInquiry({
         planId: selectedPlanId,
         subject: cntSubject
@@ -1109,7 +1199,6 @@ export default function App() {
     // Facebook Meta Pixel Lead Tracking
     try {
       if (typeof window !== 'undefined' && (window as any).fbq) {
-        const plan = PLANS.find(p => p.id === selectedPlanId);
         let value = 0;
         if (selectedPlanId === 'starter') value = 999;
         else if (selectedPlanId === 'premium') value = 1999;
@@ -1123,35 +1212,6 @@ export default function App() {
       }
     } catch (err) {
       console.error('Failed to track Facebook Lead event:', err);
-    }
-
-    // Mimic API lead input as well
-    const customLead: any = {
-      planId: selectedPlanId,
-      planName: PLANS.find(p => p.id === selectedPlanId)?.name || 'Custom Message',
-      businessName: `${cntName}'s Enterprise`,
-      contactName: cntName,
-      email: cntEmail,
-      phone: 'Not provided',
-      website: '',
-      hasWebsite: false,
-      industry: 'Custom Inquiry',
-      location: 'Request Location',
-      keywords: cntMessage || 'Requested plan selection via Contact',
-      hasGBP: false
-    };
-
-    try {
-      await fetch('/api/leads/submit', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(customLead)
-      });
-      if (isAdminLoggedIn) {
-        fetchLeads();
-      }
-    } catch (e) {
-      console.error(e);
     }
   };
 
@@ -2107,8 +2167,18 @@ export default function App() {
                         <button
                           onClick={() => {
                             setContactSuccess(false);
-                            setCntName('');
+                            setCntFirstName('');
+                            setCntLastName('');
                             setCntEmail('');
+                            setCntPhone('');
+                            setCntOwnsBusiness('');
+                            setCntBusinessName('');
+                            setCntBusinessType('');
+                            setCntHasWebsite('');
+                            setCntWebsiteUrl('');
+                            setCntConsentCall(false);
+                            setCntConsentSms(false);
+                            setContactError('');
                             setCntMessage('');
                             setCntSubject('');
                           }}
@@ -2150,18 +2220,20 @@ export default function App() {
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div>
-                          <label className="block text-[10px] font-bold text-[#4e524f] uppercase tracking-wide mb-1 font-mono">
-                            Your Full Name *
+                          <label htmlFor="cnt-full-name-input" className="block text-[10px] font-bold text-[#4e524f] uppercase tracking-wide mb-1 font-mono">
+                            First Name *
                           </label>
                           <input
                             id="cnt-full-name-input"
                             type="text"
                             required
-                            toolparamtitle="Full Name"
-                            toolparamdescription="Enter your full legal or business contact name"
-                            placeholder="e.g. Marcus Chen"
-                            value={cntName}
-                            onChange={(e) => setCntName(e.target.value)}
+                            autoComplete="given-name"
+                            maxLength={50}
+                            toolparamtitle="First Name"
+                            toolparamdescription="Contact person's first name"
+                            placeholder="e.g. Marcus"
+                            value={cntFirstName}
+                            onChange={(e) => setCntFirstName(e.target.value)}
                             className={`bg-[#faf9f6]/95 border rounded-xl w-full px-3.5 py-2.5 text-xs text-[#1a1c1a] placeholder-[#888b88] focus:outline-none focus:border-[#bc5f40] transition-all duration-300 ${shouldBlinkNameInput
                               ? 'border-[#bc5f40] ring-4 ring-[#bc5f40]/25 bg-amber-50 animate-pulse'
                               : 'border-[#dfded4]'
@@ -2169,17 +2241,60 @@ export default function App() {
                           />
                         </div>
                         <div>
-                          <label className="block text-[10px] font-bold text-[#4e524f] uppercase tracking-wide mb-1 font-mono">
+                          <label htmlFor="cnt-last-name-input" className="block text-[10px] font-bold text-[#4e524f] uppercase tracking-wide mb-1 font-mono">
+                            Last Name *
+                          </label>
+                          <input
+                            id="cnt-last-name-input"
+                            type="text"
+                            required
+                            autoComplete="family-name"
+                            maxLength={50}
+                            toolparamtitle="Last Name"
+                            toolparamdescription="Contact person's last name"
+                            placeholder="e.g. Chen"
+                            value={cntLastName}
+                            onChange={(e) => setCntLastName(e.target.value)}
+                            className="bg-[#faf9f6]/95 border border-[#dfded4] rounded-xl w-full px-3.5 py-2.5 text-xs text-[#1a1c1a] placeholder-[#888b88] focus:outline-none focus:border-[#bc5f40]"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                          <label htmlFor="cnt-email-input" className="block text-[10px] font-bold text-[#4e524f] uppercase tracking-wide mb-1 font-mono">
                             Email Address *
                           </label>
                           <input
+                            id="cnt-email-input"
                             type="email"
                             required
+                            autoComplete="email"
+                            maxLength={100}
                             toolparamtitle="Email Address"
                             toolparamdescription="Enter your business contact email address"
                             placeholder="e.g. contact@domain.com"
                             value={cntEmail}
                             onChange={(e) => setCntEmail(e.target.value)}
+                            className="bg-[#faf9f6]/95 border border-[#dfded4] rounded-xl w-full px-3.5 py-2.5 text-xs text-[#1a1c1a] placeholder-[#888b88] focus:outline-none focus:border-[#bc5f40]"
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor="cnt-phone-input" className="block text-[10px] font-bold text-[#4e524f] uppercase tracking-wide mb-1 font-mono">
+                            Phone Number {(cntConsentCall || cntConsentSms) ? '*' : '(optional)'}
+                          </label>
+                          <input
+                            id="cnt-phone-input"
+                            type="tel"
+                            inputMode="tel"
+                            autoComplete="tel"
+                            maxLength={25}
+                            required={cntConsentCall || cntConsentSms}
+                            toolparamtitle="Phone Number"
+                            toolparamdescription="Best phone number to reach the contact, including area code"
+                            placeholder="e.g. (408) 555-0123"
+                            value={cntPhone}
+                            onChange={(e) => setCntPhone(e.target.value)}
                             className="bg-[#faf9f6]/95 border border-[#dfded4] rounded-xl w-full px-3.5 py-2.5 text-xs text-[#1a1c1a] placeholder-[#888b88] focus:outline-none focus:border-[#bc5f40]"
                           />
                         </div>
@@ -2236,11 +2351,160 @@ export default function App() {
                         />
                       </div>
 
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <fieldset className="space-y-2">
+                          <legend className="block text-[10px] font-bold text-[#4e524f] uppercase tracking-wide mb-1 font-mono">Do you own a business?</legend>
+                          <div className="flex items-center gap-5 text-xs font-semibold text-[#1a1c1a]">
+                            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                              <input
+                                type="radio"
+                                name="cnt-owns-business"
+                                value="yes"
+                                checked={cntOwnsBusiness === 'yes'}
+                                onChange={() => setCntOwnsBusiness('yes')}
+                                className="accent-[#123e35] w-3.5 h-3.5 cursor-pointer"
+                              />
+                              <span>Yes</span>
+                            </label>
+                            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                              <input
+                                type="radio"
+                                name="cnt-owns-business"
+                                value="no"
+                                checked={cntOwnsBusiness === 'no'}
+                                onChange={() => setCntOwnsBusiness('no')}
+                                className="accent-[#123e35] w-3.5 h-3.5 cursor-pointer"
+                              />
+                              <span>No</span>
+                            </label>
+                          </div>
+                        </fieldset>
+                        <fieldset className="space-y-2">
+                          <legend className="block text-[10px] font-bold text-[#4e524f] uppercase tracking-wide mb-1 font-mono">Do you already have a website?</legend>
+                          <div className="flex items-center gap-5 text-xs font-semibold text-[#1a1c1a]">
+                            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                              <input
+                                type="radio"
+                                name="cnt-has-website"
+                                value="yes"
+                                checked={cntHasWebsite === 'yes'}
+                                onChange={() => setCntHasWebsite('yes')}
+                                className="accent-[#123e35] w-3.5 h-3.5 cursor-pointer"
+                              />
+                              <span>Yes</span>
+                            </label>
+                            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                              <input
+                                type="radio"
+                                name="cnt-has-website"
+                                value="no"
+                                checked={cntHasWebsite === 'no'}
+                                onChange={() => setCntHasWebsite('no')}
+                                className="accent-[#123e35] w-3.5 h-3.5 cursor-pointer"
+                              />
+                              <span>No</span>
+                            </label>
+                          </div>
+                        </fieldset>
+                      </div>
+
+                      {cntOwnsBusiness === 'yes' && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                          <div>
+                            <label htmlFor="cnt-business-type-input" className="block text-[10px] font-bold text-[#4e524f] uppercase tracking-wide mb-1 font-mono">
+                              Type of Business *
+                            </label>
+                            <input
+                              id="cnt-business-type-input"
+                              type="text"
+                              required
+                              maxLength={100}
+                              toolparamtitle="Business Type"
+                              toolparamdescription="What kind of business the contact runs, e.g. florist, general store, plumber"
+                              placeholder="e.g. Florist, General store, Plumber"
+                              value={cntBusinessType}
+                              onChange={(e) => setCntBusinessType(e.target.value)}
+                              className="bg-[#faf9f6]/95 border border-[#dfded4] rounded-xl w-full px-3.5 py-2.5 text-xs text-[#1a1c1a] placeholder-[#888b88] focus:outline-none focus:border-[#bc5f40]"
+                            />
+                          </div>
+                          <div>
+                            <label htmlFor="cnt-business-name-input" className="block text-[10px] font-bold text-[#4e524f] uppercase tracking-wide mb-1 font-mono">
+                              Business Name (optional)
+                            </label>
+                            <input
+                              id="cnt-business-name-input"
+                              type="text"
+                              autoComplete="organization"
+                              maxLength={100}
+                              toolparamtitle="Business Name"
+                              toolparamdescription="Registered or trading name of the business"
+                              placeholder="e.g. Bloom & Stem Florals"
+                              value={cntBusinessName}
+                              onChange={(e) => setCntBusinessName(e.target.value)}
+                              className="bg-[#faf9f6]/95 border border-[#dfded4] rounded-xl w-full px-3.5 py-2.5 text-xs text-[#1a1c1a] placeholder-[#888b88] focus:outline-none focus:border-[#bc5f40]"
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      {cntHasWebsite === 'yes' && (
+                        <div>
+                          <label htmlFor="cnt-website-input" className="block text-[10px] font-bold text-[#4e524f] uppercase tracking-wide mb-1 font-mono">
+                            Website URL *
+                          </label>
+                          <input
+                            id="cnt-website-input"
+                            type="text"
+                            inputMode="url"
+                            autoComplete="url"
+                            required
+                            maxLength={200}
+                            toolparamtitle="Website URL"
+                            toolparamdescription="The business's existing website address"
+                            placeholder="e.g. www.yourbusiness.com"
+                            value={cntWebsiteUrl}
+                            onChange={(e) => setCntWebsiteUrl(e.target.value)}
+                            className="bg-[#faf9f6]/95 border border-[#dfded4] rounded-xl w-full px-3.5 py-2.5 text-xs text-[#1a1c1a] placeholder-[#888b88] focus:outline-none focus:border-[#bc5f40]"
+                          />
+                        </div>
+                      )}
+
+                      <fieldset className="bg-[#faf9f6] border border-[#dfded4] rounded-xl p-3.5 space-y-2.5">
+                        <legend className="px-1 text-[10px] font-bold text-[#4e524f] uppercase tracking-wide font-mono">How may we contact you?</legend>
+                        <p className="text-[11px] text-[#4e524f] font-semibold">We'll reply by email. Tick below if you'd also like a phone call or text message.</p>
+                        <label className="flex items-start gap-2 text-[11px] text-[#1a1c1a] font-semibold cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={cntConsentCall}
+                            onChange={(e) => setCntConsentCall(e.target.checked)}
+                            className="accent-[#123e35] mt-0.5 w-3.5 h-3.5 shrink-0 cursor-pointer"
+                          />
+                          <span>Yes, Local Surge SEO may <strong>call me</strong> back at the phone number above about my inquiry.</span>
+                        </label>
+                        <label className="flex items-start gap-2 text-[11px] text-[#1a1c1a] font-semibold cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={cntConsentSms}
+                            onChange={(e) => setCntConsentSms(e.target.checked)}
+                            className="accent-[#123e35] mt-0.5 w-3.5 h-3.5 shrink-0 cursor-pointer"
+                          />
+                          <span>Yes, Local Surge SEO may <strong>send me text messages (SMS)</strong> about my inquiry. Msg &amp; data rates may apply. Reply STOP to opt out.</span>
+                        </label>
+                        <p className="text-[10px] text-[#888b88] font-medium">Consent is optional and not a condition of purchase.</p>
+                      </fieldset>
+
+                      {contactError && (
+                        <div role="alert" className="p-3 bg-red-50 border border-red-200 rounded-xl text-red-800 text-xs font-semibold">
+                          {contactError}
+                        </div>
+                      )}
+
                       <button
                         type="submit"
-                        className="w-full bg-[#123e35] hover:bg-[#185246] hover:shadow-xs text-white font-bold py-3.5 rounded-xl text-xs uppercase tracking-wider font-mono cursor-pointer transition-all"
+                        disabled={contactSubmitting}
+                        className="w-full bg-[#123e35] hover:bg-[#185246] hover:shadow-xs text-white font-bold py-3.5 rounded-xl text-xs uppercase tracking-wider font-mono cursor-pointer transition-all disabled:opacity-60 disabled:cursor-wait"
                       >
-                        Submit Form
+                        {contactSubmitting ? 'Submitting…' : 'Submit Form'}
                       </button>
                     </form>
                   )}

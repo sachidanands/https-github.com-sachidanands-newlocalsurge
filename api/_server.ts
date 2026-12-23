@@ -1779,12 +1779,25 @@ app.get("/api/leads", requireAdmin, async (req, res) => {
             email: d.email || '',
             phone: d.phone || 'Not provided',
             website: d.website || '',
-            hasWebsite: !!d.website,
+            hasWebsite: d.has_website ?? !!d.website,
             industry: d.industry || '',
             location: d.location || '',
             keywords: d.keywords || '',
-            hasGBP: false
-          }
+            hasGBP: false,
+            firstName: d.first_name || '',
+            lastName: d.last_name || '',
+            ownsBusiness: d.owns_business ?? null,
+            businessType: d.business_type || '',
+            hasWebsiteAnswer: d.has_website ?? null,
+            subject: d.subject || '',
+            message: d.message || '',
+            consentEmail: d.consent_email ?? true,
+            consentCall: !!d.consent_call,
+            consentSms: !!d.consent_sms,
+            contactConsent: d.contact_consent || 'email_only',
+            attribution: d.attribution || null
+          },
+          sourceChannel: d.source_channel || ''
         }));
         return res.json(mappedLeads);
       }
@@ -2344,12 +2357,83 @@ async function evaluateConsultativePlanRecommendation(params: {
   };
 }
 
+const CONTACT_CONSENT_TEXT =
+  "By checking the call and/or SMS box, I agree that Local Surge SEO may contact me at the phone number provided by phone call and/or text message about my inquiry. Msg & data rates may apply. Reply STOP to opt out. Consent is not a condition of purchase.";
+
+function normalizeWebsiteUrl(raw: string): string {
+  const trimmed = raw.trim().slice(0, 200);
+  if (!trimmed) return "";
+  const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const u = new URL(withScheme);
+    if (!["http:", "https:"].includes(u.protocol) || !u.hostname.includes(".")) return "";
+    return u.toString().replace(/\/$/, "");
+  } catch {
+    return "";
+  }
+}
+
+async function sendAdminLeadNotification(lead: any, input: any, persistedSupabase: boolean): Promise<boolean> {
+  const resend = await getResend();
+  const to = process.env.LEAD_NOTIFY_EMAIL || process.env.ADMIN_EMAIL || "contact@localsurgeseo.com";
+  if (!resend) return false;
+  const consentLabel: Record<string, string> = {
+    email_only: "Email only",
+    email_call: "Email + Call",
+    email_sms: "Email + SMS",
+    email_call_sms: "Email + Call + SMS"
+  };
+  const row = (k: string, v: unknown) =>
+    `<tr><td style="padding:4px 8px;color:#888b88;white-space:nowrap;">${escapeHtml(k)}</td><td style="padding:4px 8px;font-weight:bold;color:#151716;">${escapeHtml(String(v ?? "—") || "—")}</td></tr>`;
+  const yn = (v: boolean | null | undefined) => (v === true ? "Yes" : v === false ? "No" : "Not answered");
+  const attributionText = Object.entries(input.attribution || {}).map(([k, v]) => `${k}=${v}`).join(", ");
+  try {
+    const { error } = await resend.emails.send({
+      from: "Local Surge Leads <contact@localsurgeseo.com>",
+      to: [to],
+      replyTo: input.email,
+      subject: `New lead: ${input.contactName}${input.businessType ? ` (${input.businessType})` : ""} — ${consentLabel[input.contactConsent] || "Email only"}`,
+      html: `
+        <div style="font-family:Helvetica,Arial,sans-serif;max-width:600px;">
+          <h2 style="color:#123e35;margin:0 0 12px;">New contact form lead</h2>
+          <table style="border-collapse:collapse;font-size:13px;">
+            ${row("Name", input.contactName)}
+            ${row("Email", input.email)}
+            ${row("Phone", input.phone)}
+            ${row("Contact consent", consentLabel[input.contactConsent] || input.contactConsent)}
+            ${row("Owns a business", yn(input.ownsBusiness))}
+            ${row("Business type", input.businessType)}
+            ${row("Business name", input.businessName)}
+            ${row("Has website", yn(input.hasWebsite))}
+            ${row("Website", input.website)}
+            ${row("Plan", input.planName)}
+            ${row("Subject", input.subject)}
+            ${row("Message", input.message)}
+            ${row("Attribution", attributionText)}
+            ${row("Lead ID", lead.id)}
+            ${row("Saved to Supabase", persistedSupabase ? "Yes" : "NO — check server logs / local JSON")}
+          </table>
+        </div>`
+    });
+    if (error) {
+      console.error("❌ Admin lead notification failed:", error);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.error("❌ Admin lead notification exception:", err);
+    return false;
+  }
+}
+
 async function processLeadSubmission(
   rawInput: Record<string, any>,
   options: {
     sourceChannel?: string;
     defaultToConsultative?: boolean;
     runGeminiAudit?: boolean;
+    clientIp?: string;
+    notifyAdmin?: boolean;
   } = {}
 ): Promise<{
   ok: boolean;
@@ -2361,6 +2445,7 @@ async function processLeadSubmission(
   emailDispatched?: boolean;
   pdfAttached?: boolean;
   persistedSupabase?: boolean;
+  adminNotified?: boolean;
 }> {
   const {
     email,
@@ -2383,10 +2468,23 @@ async function processLeadSubmission(
     needsThirdPartyApiIntegrations,
     needsPaymentGateway,
     targetLocationCount,
-    businessComplexity
+    businessComplexity,
+    firstName,
+    lastName,
+    ownsBusiness,
+    subject,
+    message,
+    consentCall,
+    consentSms,
+    attribution
   } = rawInput || {};
 
-  if (!email || !businessName || !contactName) {
+  const sanitizedFirstName = String(firstName || "").trim().slice(0, 50);
+  const sanitizedLastName = String(lastName || "").trim().slice(0, 50);
+  const derivedContactName =
+    String(contactName || "").trim() || `${sanitizedFirstName} ${sanitizedLastName}`.trim();
+
+  if (!email || !derivedContactName || (!businessName && !sanitizedFirstName)) {
     return {
       ok: false,
       status: 400,
@@ -2404,13 +2502,46 @@ async function processLeadSubmission(
     };
   }
 
-  const sanitizedBusinessName = String(businessName).trim().slice(0, 100);
-  const sanitizedContactName = String(contactName).trim().slice(0, 100);
-  const sanitizedPhone = String(phone || "Not provided").trim().slice(0, 30);
-  const sanitizedWebsite = String(website || chosenDomain || "").trim().slice(0, 200);
+  const sanitizedContactName = derivedContactName.slice(0, 100);
+  const sanitizedBusinessName = (String(businessName || "").trim() || sanitizedContactName).slice(0, 100);
+
+  const rawPhone = String(phone || "").trim();
+  const phoneDigits = rawPhone.replace(/\D/g, "");
+  const hasRealPhone = phoneDigits.length >= 7 && phoneDigits.length <= 15 && rawPhone.toLowerCase() !== "not provided";
+  if (rawPhone && rawPhone.toLowerCase() !== "not provided" && !hasRealPhone) {
+    return { ok: false, status: 400, error: "Invalid phone number. Please include the area code." };
+  }
+  const sanitizedPhone = hasRealPhone ? rawPhone.slice(0, 30) : "Not provided";
+
+  // Consent: email is implied by submitting the form; call/SMS require explicit opt-in AND a phone number
+  const effectiveConsentCall = hasRealPhone && parseBoolFlag(consentCall) === true;
+  const effectiveConsentSms = hasRealPhone && parseBoolFlag(consentSms) === true;
+  if ((parseBoolFlag(consentCall) || parseBoolFlag(consentSms)) && !hasRealPhone) {
+    return { ok: false, status: 400, error: "A phone number is required for call or SMS consent." };
+  }
+  const contactConsent =
+    effectiveConsentCall && effectiveConsentSms ? "email_call_sms"
+      : effectiveConsentSms ? "email_sms"
+        : effectiveConsentCall ? "email_call"
+          : "email_only";
+
+  const sanitizedWebsite = normalizeWebsiteUrl(String(website || chosenDomain || ""));
+  if (String(website || "").trim() && !sanitizedWebsite) {
+    return { ok: false, status: 400, error: "Invalid website URL." };
+  }
+  const sanitizedSubject = String(subject || "").trim().slice(0, 200);
+  const sanitizedMessage = String(message || "").trim().slice(0, 2000);
+  const effectiveOwnsBusiness = parseBoolFlag(ownsBusiness);
+  const sanitizedAttribution: Record<string, string> = {};
+  if (attribution && typeof attribution === "object" && !Array.isArray(attribution)) {
+    for (const key of ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "gclid", "fbclid", "referrer", "landing_path"]) {
+      const v = (attribution as Record<string, unknown>)[key];
+      if (typeof v === "string" && v.trim()) sanitizedAttribution[key] = v.trim().slice(0, 300);
+    }
+  }
   const sanitizedIndustry = String(industry || niche || businessType || "Local SEO Dominance").trim().slice(0, 100);
   const sanitizedLocation = String(location || "Local Area").trim().slice(0, 100);
-  const sanitizedKeywords = String(keywords || "Local SEO & Website Growth").trim().slice(0, 500);
+  const sanitizedKeywords = String(keywords || message || "Local SEO & Website Growth").trim().slice(0, 500);
   const sanitizedGbpLink = String(gbpLink || "").trim().slice(0, 500);
   const effectiveHasWebsite =
     parseBoolFlag(hasWebsite) ??
@@ -2456,7 +2587,20 @@ async function processLeadSubmission(
     location: sanitizedLocation,
     keywords: sanitizedKeywords,
     hasGBP: Boolean(parseBoolFlag(hasGBP)),
-    gbpLink: sanitizedGbpLink
+    gbpLink: sanitizedGbpLink,
+    firstName: sanitizedFirstName,
+    lastName: sanitizedLastName,
+    ownsBusiness: effectiveOwnsBusiness ?? null,
+    businessType: String(businessType || "").trim().slice(0, 100),
+    subject: sanitizedSubject,
+    message: sanitizedMessage,
+    consentEmail: true,
+    consentCall: effectiveConsentCall,
+    consentSms: effectiveConsentSms,
+    contactConsent,
+    consentText: effectiveConsentCall || effectiveConsentSms ? CONTACT_CONSENT_TEXT : "",
+    consentCapturedAt: effectiveConsentCall || effectiveConsentSms ? new Date().toISOString() : null,
+    attribution: sanitizedAttribution
   };
 
   const sourceTag = options.sourceChannel || "Website";
@@ -2571,27 +2715,51 @@ async function processLeadSubmission(
   const supabase = await getSupabase();
   if (supabase) {
     try {
-      const { error } = await supabase
-        .from("leads")
-        .insert([
-          {
-            id: newLead.id,
-            created_at: newLead.createdAt,
-            status: newLead.status,
-            notes: newLead.notes,
-            business_name: cleanLeadInput.businessName,
-            contact_name: cleanLeadInput.contactName,
-            email: cleanLeadInput.email,
-            phone: cleanLeadInput.phone,
-            website: cleanLeadInput.website,
-            industry: cleanLeadInput.industry,
-            location: cleanLeadInput.location,
-            keywords: cleanLeadInput.keywords,
-            plan_id: cleanLeadInput.planId,
-            plan_name: cleanLeadInput.planName,
-            ai_audit: newLead.aiAudit || null
-          }
-        ]);
+      const legacyRow = {
+        id: newLead.id,
+        created_at: newLead.createdAt,
+        status: newLead.status,
+        notes: newLead.notes,
+        business_name: cleanLeadInput.businessName,
+        contact_name: cleanLeadInput.contactName,
+        email: cleanLeadInput.email,
+        phone: cleanLeadInput.phone,
+        website: cleanLeadInput.website,
+        industry: cleanLeadInput.industry,
+        location: cleanLeadInput.location,
+        keywords: cleanLeadInput.keywords,
+        plan_id: cleanLeadInput.planId,
+        plan_name: cleanLeadInput.planName,
+        ai_audit: newLead.aiAudit || null
+      };
+      const fullRow = {
+        ...legacyRow,
+        first_name: cleanLeadInput.firstName || null,
+        last_name: cleanLeadInput.lastName || null,
+        owns_business: cleanLeadInput.ownsBusiness,
+        business_type: cleanLeadInput.businessType || null,
+        has_website: cleanLeadInput.hasWebsite,
+        subject: cleanLeadInput.subject || null,
+        message: cleanLeadInput.message || null,
+        consent_email: cleanLeadInput.consentEmail,
+        consent_call: cleanLeadInput.consentCall,
+        consent_sms: cleanLeadInput.consentSms,
+        contact_consent: cleanLeadInput.contactConsent,
+        consent_text: cleanLeadInput.consentText || null,
+        consent_captured_at: cleanLeadInput.consentCapturedAt,
+        consent_ip: cleanLeadInput.consentCall || cleanLeadInput.consentSms ? (options.clientIp || null) : null,
+        source_channel: sourceTag,
+        attribution: Object.keys(cleanLeadInput.attribution).length ? cleanLeadInput.attribution : null
+      };
+
+      let { error } = await supabase.from("leads").insert([fullRow]);
+      // Migration 20261223 not applied yet → missing column. Never lose the lead: retry with legacy
+      // columns and pack the new fields into notes so nothing is dropped.
+      if (error && (error.code === "PGRST204" || error.code === "42703")) {
+        console.warn("⚠️ leads table is missing new contact columns (run supabase/migrations/20261223_contact_form_lead_fields.sql). Retrying with legacy columns.");
+        const packed = ` | first=${cleanLeadInput.firstName} last=${cleanLeadInput.lastName} owns_business=${cleanLeadInput.ownsBusiness} business_type=${cleanLeadInput.businessType} has_website=${cleanLeadInput.hasWebsite} consent=${cleanLeadInput.contactConsent} subject=${cleanLeadInput.subject} message=${cleanLeadInput.message.slice(0, 500)}`;
+        ({ error } = await supabase.from("leads").insert([{ ...legacyRow, notes: (legacyRow.notes || "") + packed }]));
+      }
       if (error) {
         if (error.code === "42P01") {
           console.info(`ℹ️ Supabase table 'leads' doesn't exist yet - lead ${newLead.id} is stored in persistent local JSON cache instead!`);
@@ -2774,9 +2942,16 @@ async function processLeadSubmission(
     }
   }
 
+  // 4. Notify the Local Surge team about the new lead (previously only the prospect got an email)
+  let adminNotified = false;
+  if (options.notifyAdmin) {
+    adminNotified = await sendAdminLeadNotification(newLead, cleanLeadInput, persistedSupabase);
+  }
+
   return {
     ok: true,
     lead: newLead,
+    adminNotified,
     planSummary,
     consultativeRecommendation,
     emailDispatched,
@@ -2808,6 +2983,33 @@ app.post("/api/leads/submit", async (req, res) => {
     consultativeAdvice: result.consultativeRecommendation.consultativeAdvice,
     emailDispatched: result.emailDispatched
   });
+});
+
+app.post("/api/leads/contact", async (req, res) => {
+  const clientIp = getClientIp(req);
+  if (isRateLimited(clientIp)) {
+    return res.status(429).json({ error: "Too many requests. Please try again in 15 minutes." });
+  }
+
+  const result = await processLeadSubmission(req.body, {
+    sourceChannel: "Contact Form",
+    defaultToConsultative: false,
+    runGeminiAudit: true,
+    clientIp,
+    notifyAdmin: true
+  });
+
+  if (!result.ok) {
+    return res.status(result.status || 400).json({ error: result.error || "Invalid contact submission." });
+  }
+
+  // Only report success if the lead was durably stored somewhere we will actually see it
+  if (!result.persistedSupabase && !result.adminNotified) {
+    console.error(`❌ Contact lead ${result.lead?.id} was neither saved to Supabase nor emailed to the team.`);
+    return res.status(503).json({ error: "We could not save your request right now. Please email contact@localsurgeseo.com directly." });
+  }
+
+  res.json({ success: true, leadId: result.lead?.id });
 });
 
 app.put("/api/leads/:id", requireAdmin, async (req, res) => {
