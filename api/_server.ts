@@ -1795,7 +1795,8 @@ app.get("/api/leads", requireAdmin, async (req, res) => {
             consentCall: !!d.consent_call,
             consentSms: !!d.consent_sms,
             contactConsent: d.contact_consent || 'email_only',
-            attribution: d.attribution || null
+            attribution: d.attribution || null,
+            deviceType: d.device_type || ''
           },
           sourceChannel: d.source_channel || ''
         }));
@@ -2360,6 +2361,18 @@ async function evaluateConsultativePlanRecommendation(params: {
 const CONTACT_CONSENT_TEXT =
   "By checking the call and/or SMS box, I agree that Local Surge SEO may contact me at the phone number provided by phone call and/or text message about my inquiry. Msg & data rates may apply. Reply STOP to opt out. Consent is not a condition of purchase.";
 
+/** desktop | mobile | tablet | unknown — from the User-Agent header, refined by the browser's own hint */
+function detectDeviceType(userAgent?: string, hint?: unknown): "desktop" | "mobile" | "tablet" | "unknown" {
+  const h = typeof hint === "object" && hint ? (hint as Record<string, unknown>) : {};
+  const ua = String(userAgent || "");
+  if (/iPad|Tablet|PlayBook|Silk|Kindle/i.test(ua) || (/Android/i.test(ua) && !/Mobile/i.test(ua))) return "tablet";
+  // iPadOS 13+ reports itself as desktop Safari; touch support gives it away
+  if (/Macintosh/i.test(ua) && Number(h.maxTouchPoints) > 1) return "tablet";
+  if (h.uaMobile === true || /Mobi|iPhone|iPod|Android.*Mobile|Windows Phone|Opera Mini/i.test(ua)) return "mobile";
+  if (ua) return "desktop";
+  return "unknown";
+}
+
 function normalizeWebsiteUrl(raw: string): string {
   const trimmed = raw.trim().slice(0, 200);
   if (!trimmed) return "";
@@ -2409,6 +2422,7 @@ async function sendAdminLeadNotification(lead: any, input: any, persistedSupabas
             ${row("Plan", input.planName)}
             ${row("Subject", input.subject)}
             ${row("Message", input.message)}
+            ${row("Device", input.deviceType)}
             ${row("Attribution", attributionText)}
             ${row("Lead ID", lead.id)}
             ${row("Saved to Supabase", persistedSupabase ? "Yes" : "NO — check server logs / local JSON")}
@@ -2434,6 +2448,7 @@ async function processLeadSubmission(
     runGeminiAudit?: boolean;
     clientIp?: string;
     notifyAdmin?: boolean;
+    userAgent?: string;
   } = {}
 ): Promise<{
   ok: boolean;
@@ -2476,7 +2491,8 @@ async function processLeadSubmission(
     message,
     consentCall,
     consentSms,
-    attribution
+    attribution,
+    deviceHint
   } = rawInput || {};
 
   const sanitizedFirstName = String(firstName || "").trim().slice(0, 50);
@@ -2503,7 +2519,9 @@ async function processLeadSubmission(
   }
 
   const sanitizedContactName = derivedContactName.slice(0, 100);
-  const sanitizedBusinessName = (String(businessName || "").trim() || sanitizedContactName).slice(0, 100);
+  const sanitizedBusinessName = String(businessName || "").trim().slice(0, 100) || "Not provided";
+  // For greetings / filenames / AI prompt only — never stored
+  const businessDisplayName = sanitizedBusinessName === "Not provided" ? sanitizedContactName : sanitizedBusinessName;
 
   const rawPhone = String(phone || "").trim();
   const phoneDigits = rawPhone.replace(/\D/g, "");
@@ -2600,7 +2618,8 @@ async function processLeadSubmission(
     contactConsent,
     consentText: effectiveConsentCall || effectiveConsentSms ? CONTACT_CONSENT_TEXT : "",
     consentCapturedAt: effectiveConsentCall || effectiveConsentSms ? new Date().toISOString() : null,
-    attribution: sanitizedAttribution
+    attribution: sanitizedAttribution,
+    deviceType: detectDeviceType(options.userAgent, deviceHint)
   };
 
   const sourceTag = options.sourceChannel || "Website";
@@ -2631,7 +2650,7 @@ async function processLeadSubmission(
         Generate a highly actionable, personalized, and deep-dive Preliminary Local SEO Strategy Audit that we'll present to them instantly. Let's showcase massive value to increase conversions!
         
         Business Details:
-        - Business Name: ${cleanLeadInput.businessName}
+        - Business Name: ${cleanLeadInput.businessName === "Not provided" ? "Not provided (individual contact)" : cleanLeadInput.businessName}
         - Industry/Niche: ${cleanLeadInput.industry}
         - Target Geolocation/City: ${cleanLeadInput.location}
         - Existing Website URL: ${cleanLeadInput.website || 'None (Needs complete build)'}
@@ -2749,15 +2768,27 @@ async function processLeadSubmission(
         consent_captured_at: cleanLeadInput.consentCapturedAt,
         consent_ip: cleanLeadInput.consentCall || cleanLeadInput.consentSms ? (options.clientIp || null) : null,
         source_channel: sourceTag,
-        attribution: Object.keys(cleanLeadInput.attribution).length ? cleanLeadInput.attribution : null
+        attribution: Object.keys(cleanLeadInput.attribution).length ? cleanLeadInput.attribution : null,
+        device_type: cleanLeadInput.deviceType
       };
 
-      let { error } = await supabase.from("leads").insert([fullRow]);
-      // Migration 20261223 not applied yet → missing column. Never lose the lead: retry with legacy
-      // columns and pack the new fields into notes so nothing is dropped.
+      // If a newer migration hasn't been applied yet, PostgREST names the missing column (PGRST204).
+      // Drop just that column and retry so the lead and every other field is still saved.
+      const row: Record<string, unknown> = { ...fullRow };
+      const droppedColumns: string[] = [];
+      let { error } = await supabase.from("leads").insert([row]);
+      for (let attempt = 0; error && (error.code === "PGRST204" || error.code === "42703") && attempt < 20; attempt++) {
+        const missing = /'([a-z_]+)' column/.exec(error.message || "")?.[1] || /column "?([a-z_]+)"?/.exec(error.message || "")?.[1];
+        if (!missing || !(missing in row) || missing in legacyRow) break;
+        delete row[missing];
+        droppedColumns.push(missing);
+        ({ error } = await supabase.from("leads").insert([row]));
+      }
+      if (droppedColumns.length) {
+        console.warn(`⚠️ leads table is missing columns [${droppedColumns.join(", ")}] — run the latest supabase/migrations. Lead saved without them.`);
+      }
       if (error && (error.code === "PGRST204" || error.code === "42703")) {
-        console.warn("⚠️ leads table is missing new contact columns (run supabase/migrations/20261223_contact_form_lead_fields.sql). Retrying with legacy columns.");
-        const packed = ` | first=${cleanLeadInput.firstName} last=${cleanLeadInput.lastName} owns_business=${cleanLeadInput.ownsBusiness} business_type=${cleanLeadInput.businessType} has_website=${cleanLeadInput.hasWebsite} consent=${cleanLeadInput.contactConsent} subject=${cleanLeadInput.subject} message=${cleanLeadInput.message.slice(0, 500)}`;
+        const packed = ` | first=${cleanLeadInput.firstName} last=${cleanLeadInput.lastName} owns_business=${cleanLeadInput.ownsBusiness} business_type=${cleanLeadInput.businessType} has_website=${cleanLeadInput.hasWebsite} consent=${cleanLeadInput.contactConsent} device=${cleanLeadInput.deviceType} subject=${cleanLeadInput.subject} message=${cleanLeadInput.message.slice(0, 500)}`;
         ({ error } = await supabase.from("leads").insert([{ ...legacyRow, notes: (legacyRow.notes || "") + packed }]));
       }
       if (error) {
@@ -2781,7 +2812,7 @@ async function processLeadSubmission(
   const resend = await getResend();
   if (resend) {
     try {
-      const escBusinessName = escapeHtml(cleanLeadInput.businessName);
+      const escBusinessName = escapeHtml(businessDisplayName);
       const escContactName = escapeHtml(cleanLeadInput.contactName);
       const escPlanName = escapeHtml(cleanLeadInput.planName);
       const escIndustry = escapeHtml(cleanLeadInput.industry);
@@ -2920,7 +2951,7 @@ async function processLeadSubmission(
 
       if (isPlanWithPdf) {
         const pdfBuffer = await generateServerPDF(cleanLeadInput.planId, cleanLeadInput.contactName, cleanLeadInput.email);
-        const safeBusinessName = cleanLeadInput.businessName.replace(/[^a-zA-Z0-9]/g, "_");
+        const safeBusinessName = businessDisplayName.replace(/[^a-zA-Z0-9]/g, "_");
         emailPayload.attachments = [
           {
             filename: `Local_Surge_${safeBusinessName}_Strategy_Plan.pdf`,
@@ -2996,7 +3027,8 @@ app.post("/api/leads/contact", async (req, res) => {
     defaultToConsultative: false,
     runGeminiAudit: true,
     clientIp,
-    notifyAdmin: true
+    notifyAdmin: true,
+    userAgent: String(req.headers["user-agent"] || "")
   });
 
   if (!result.ok) {

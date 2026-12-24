@@ -995,6 +995,15 @@ NOTIFY pgrst, 'reload schema';`}
                             </p>
                           </div>
                         </div>
+                        {selectedLead.input.deviceType && (
+                          <div className="flex items-center gap-2.5 text-xs text-[#2d2f2d] font-semibold">
+                            <Globe className="w-4 h-4 text-[#888b88] shrink-0" />
+                            <div>
+                              <p className="text-[9px] text-[#4e524f] font-bold uppercase leading-none">Submitted From</p>
+                              <p className="mt-1 text-[#1a1c1a] capitalize">{selectedLead.input.deviceType}</p>
+                            </div>
+                          </div>
+                        )}
                         {selectedLead.input.businessType && (
                           <div className="flex items-center gap-2.5 text-xs text-[#2d2f2d] font-semibold">
                             <Users className="w-4 h-4 text-[#888b88] shrink-0" />

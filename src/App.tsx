@@ -1151,7 +1151,11 @@ export default function App() {
       consentEmail: true,
       consentCall: cntConsentCall,
       consentSms: cntConsentSms,
-      attribution
+      attribution,
+      deviceHint: {
+        uaMobile: (navigator as any).userAgentData?.mobile ?? null,
+        maxTouchPoints: navigator.maxTouchPoints || 0
+      }
     };
 
     setContactSubmitting(true);

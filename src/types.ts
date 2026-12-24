@@ -126,6 +126,7 @@ export interface LeadInput {
   /** Flag for outreach: which channels the lead agreed to */
   contactConsent?: 'email_only' | 'email_call' | 'email_sms' | 'email_call_sms';
   attribution?: Record<string, string> | null;
+  deviceType?: 'desktop' | 'mobile' | 'tablet' | 'unknown' | '';
 }
 
 export interface SEOAuditResult {
